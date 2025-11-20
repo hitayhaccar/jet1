@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Cyber Fall: Jetpack Agent</title>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&display=swap" rel="stylesheet">
+    <style>
+        body { 
+            margin: 0; 
+            overflow: hidden; 
+            background-color: #080808; /* Biraz daha yumuşak siyah */
+            font-family: 'Orbitron', sans-serif;
+            touch-action: none;
+        }
+        canvas { 
+            display: block; 
+        }
+
+        /* EKRAN EFEKTLERİ (Daha az yoğun) */
+        .overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; z-index: 5;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.1) 50%);
+            background-size: 100% 3px;
+            opacity: 0.5;
+        }
+
+        /* UI KATMANLARI */
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            z-index: 10;
+        }
+
+        /* HUD */
+        #hud {
+            position: absolute; top: 20px; left: 20px; width: calc(100% - 40px);
+            display: flex; justify-content: space-between;
+            color: #00aaff; /* Daha mat mavi */
+            text-shadow: 0 0 5px rgba(0, 170, 255, 0.5); /* Az parlaklık */
+            font-size: 18px; font-weight: bold;
+            opacity: 0; transition: opacity 0.5s;
+        }
+
+        /* MENÜ TASARIMLARI (Mat Stil) */
+        .screen {
+            background: rgba(15, 20, 25, 0.95);
+            border: 1px solid rgba(0, 170, 255, 0.2);
+            box-shadow: 0 0 20px rgba(0, 0, 0, 0.8); /* Koyu gölge */
+            padding: 50px;
+            border-radius: 8px;
+            text-align: center;
+            pointer-events: auto;
+            transition: transform 0.3s, opacity 0.3s;
+            backdrop-filter: blur(5px);
+            min-width: 300px;
+            position: relative;
+        }
+
+        /* Köşe Süslemeleri */
+        .screen::before { content: ''; position: absolute; top: 0; left: 0; width: 100%; height: 4px; background: #00aaff; opacity: 0.7; }
+        
+        .hidden { opacity: 0; pointer-events: none; transform: scale(1.05); display: none; }
+
+        h1 { 
+            color: #e0e0e0; margin: 0 0 15px 0; font-size: 32px; 
+            text-transform: uppercase; letter-spacing: 3px; 
+            text-shadow: 0 2px 0 #000;
+        }
+        
+        p { color: #8899a6; margin-bottom: 30px; font-size: 14px; letter-spacing: 1px; }
+
+        button {
+            background: #00aaff;
+            border: none; color: #000; padding: 15px 40px;
+            font-family: 'Orbitron', sans-serif; font-size: 16px; font-weight: 900;
+            cursor: pointer; transition: 0.2s; text-transform: uppercase; letter-spacing: 1px;
+            border-radius: 4px;
+        }
+        
+        button:hover { background: #0088cc; transform: translateY(-2px); }
+        button:active { transform: translateY(0); }
+
+        .progress-bar-bg {
+            width: 200px; height: 6px; background: #222; margin-top: 10px; border-radius: 3px; display: inline-block;
+        }
+        .progress-bar-fill {
+            height: 100%; background: #00aaff; width: 0%; transition: width 0.2s;
+            border-radius: 3px;
+        }
+
+    </style>
+</head>
+<body>
+
+<canvas id="gameCanvas"></canvas>
+<div class="overlay"></div>
+
+<div id="ui-layer">
+    <!-- HUD -->
+    <div id="hud">
+        <div id="level-display">SEVİYE 01</div>
+        <div style="text-align: right;">
+            <div id="score-display">ALTIN: 0 / 10</div>
+            <div class="progress-bar-bg"><div id="progress-bar" class="progress-bar-fill"></div></div>
+        </div>
+    </div>
+
+    <!-- ANA MENÜ -->
+    <div id="menu-screen" class="screen">
+        <h1>JETPACK RUN</h1>
+        <p>GÖKYÜZÜ SENİ BEKLİYOR.</p>
+        <button onclick="oyunuBaslat(1)">UÇUŞA BAŞLA</button>
+        <p style="font-size: 10px; margin-top: 20px; opacity: 0.4;">v3.1 GOLD UPDATE</p>
+    </div>
+
+    <!-- GAME OVER -->
+    <div id="fail-screen" class="screen hidden">
+        <h1 style="color: #ff5555;">ÇARPIŞMA!</h1>
+        <p>JETPACK HASAR GÖRDÜ.</p>
+        <button onclick="oyunuBaslat(aktifBolum)">TEKRAR DENE</button>
+    </div>
+
+    <!-- LEVEL UP -->
+    <div id="success-screen" class="screen hidden">
+        <h1 style="color: #00ff88;">BAŞARILI</h1>
+        <p>BÖLÜM GEÇİLDİ.</p>
+        <button onclick="sonrakiBolum()">DEVAM ET</button>
+    </div>
+    
+    <!-- VICTORY -->
+    <div id="win-screen" class="screen hidden">
+        <h1 style="color: #ffd700;">GÖREV TAMAM</h1>
+        <p>TÜM ALTINLAR TOPLANDI.</p>
+        <button onclick="menuDon()">MENÜYE DÖN</button>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    // --- DEĞİŞKENLER ---
+    let genislik, yukseklik;
+    let aktifBolum = 1;
+    let oyunAktif = false;
+    let menuModu = true;
+    let frame = 0;
+    let skor = 0;
+    let hedef = 10;
+    
+    // Efektler
+    let shake = 0;
+    let flash = 0;
+    
+    let partikuller = [];
+    let ucanYazilar = [];
+    let yildizlar = [];
+    let nesneler = []; 
+    
+    const input = { sol: false, sag: false };
+
+    const oyuncu = {
+        x: 0, y: 0, 
+        vx: 0, 
+        hedefX: 0, 
+        genislik: 30, yukseklik: 60, // Hitbox biraz daraldı (insan boyutu)
+        aci: 0,
+        canli: true
+    };
+
+    // --- BAŞLANGIÇ ---
+    function boyutlandir() {
+        genislik = canvas.width = window.innerWidth;
+        yukseklik = canvas.height = window.innerHeight;
+        yildizlar = [];
+        for(let i=0; i<60; i++) { // Yıldız sayısı azaltıldı (sade görünüm)
+            yildizlar.push({
+                x: Math.random() * genislik,
+                y: Math.random() * yukseklik,
+                hiz: 0.2 + Math.random() * 1.5,
+                boyut: Math.random() * 1.5 + 0.5, // Daha küçük yıldızlar
+                alpha: Math.random() * 0.5 + 0.2
+            });
+        }
+    }
+    window.addEventListener('resize', boyutlandir);
+    boyutlandir();
+
+    // --- UI YÖNETİMİ ---
+    function uiGoster(id) {
+        document.querySelectorAll('.screen').forEach(s => s.classList.add('hidden'));
+        if(id) {
+            document.getElementById(id).classList.remove('hidden');
+            document.getElementById(id).style.display = 'block';
+        }
+        document.getElementById('hud').style.opacity = (oyunAktif) ? 1 : 0;
+    }
+
+    function menuDon() {
+        menuModu = true;
+        oyunAktif = false;
+        uiGoster('menu-screen');
+    }
+
+    function oyunuBaslat(bolum) {
+        menuModu = false;
+        aktifBolum = bolum;
+        skor = 0;
+        hedef = 5 + (bolum * 5);
+        frame = 0;
+        nesneler = [];
+        partikuller = [];
+        ucanYazilar = [];
+        shake = 0;
+        flash = 0;
+        
+        oyuncu.x = genislik / 2;
+        oyuncu.y = yukseklik - 150;
+        oyuncu.hedefX = oyuncu.x;
+        oyuncu.vx = 0;
+        oyuncu.canli = true;
+
+        oyunAktif = true;
+        uiGoster(null);
+        hudGuncelle();
+    }
+
+    function sonrakiBolum() {
+        if(aktifBolum >= 2) uiGoster('win-screen');
+        else oyunuBaslat(aktifBolum + 1);
+    }
+
+    function oyunBitti() {
+        oyunAktif = false;
+        oyuncu.canli = false;
+        shake = 20;
+        flash = 5; 
+        patlamaYap(oyuncu.x, oyuncu.y, '#ff5555', 50);
+        setTimeout(() => uiGoster('fail-screen'), 1000);
+    }
+
+    function bolumGecildi() {
+        oyunAktif = false;
+        setTimeout(() => {
+            if(aktifBolum === 2) uiGoster('win-screen');
+            else uiGoster('success-screen');
+        }, 500);
+    }
+
+    function hudGuncelle() {
+        document.getElementById('level-display').innerText = "SEVİYE 0" + aktifBolum;
+        document.getElementById('score-display').innerText = `ALTIN: ${skor} / ${hedef}`;
+        let yuzde = (skor / hedef) * 100;
+        document.getElementById('progress-bar').style.width = yuzde + "%";
+    }
+
+    // --- INPUT ---
+    window.addEventListener('keydown', e => {
+        if(e.key === 'ArrowLeft') input.sol = true;
+        if(e.key === 'ArrowRight') input.sag = true;
+    });
+    window.addEventListener('keyup', e => {
+        if(e.key === 'ArrowLeft') input.sol = false;
+        if(e.key === 'ArrowRight') input.sag = false;
+    });
+    function setTarget(x) { oyuncu.hedefX = x; }
+    window.addEventListener('mousemove', e => setTarget(e.clientX));
+    window.addEventListener('touchmove', e => {
+        e.preventDefault();
+        setTarget(e.touches[0].clientX);
+    }, {passive: false});
+    window.addEventListener('touchstart', e => setTarget(e.touches[0].clientX));
+
+    // --- EFEKTLER ---
+    function patlamaYap(x, y, renk, miktar) {
+        for(let i=0; i<miktar; i++) {
+            partikuller.push({
+                x: x, y: y,
+                vx: (Math.random() - 0.5) * 10,
+                vy: (Math.random() - 0.5) * 10,
+                omur: 1.0,
+                renk: renk,
+                boyut: Math.random() * 4 + 2
+            });
+        }
+    }
+
+    function yaziGoster(x, y, metin, renk) {
+        ucanYazilar.push({
+            x: x, y: y,
+            text: metin,
+            renk: renk,
+            life: 1.0,
+            vy: -1.5
+        });
+    }
+
+    // --- ANA OYUN DÖNGÜSÜ ---
+    function loop() {
+        requestAnimationFrame(loop);
+
+        // 1. Arka Plan
+        let shakeX = 0, shakeY = 0;
+        if(shake > 0) {
+            shakeX = (Math.random() - 0.5) * shake;
+            shakeY = (Math.random() - 0.5) * shake;
+            shake *= 0.9;
+            if(shake < 0.5) shake = 0;
+        }
+
+        ctx.save();
+        ctx.translate(shakeX, shakeY);
+
+        ctx.fillStyle = '#080808';
+        ctx.fillRect(-20, -20, genislik+40, yukseklik+40);
+
+        // Mat Grid
+        ctx.strokeStyle = 'rgba(0, 170, 255, 0.08)'; // Çok silik grid
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        let perspective = genislik / 2;
+        for(let i=-genislik; i<genislik*2; i+=150) {
+            let offset = (frame * 1) % 150;
+            let x1 = i - offset; 
+            let x2 = (x1 - perspective) * 4 + perspective;
+            ctx.moveTo(x1, 0);
+            ctx.lineTo(x2, yukseklik);
+        }
+        let speed = (frame * 3) % 100;
+        for(let i=0; i<yukseklik; i+=100) {
+            let y = i + speed;
+            if(y > yukseklik) continue;
+            ctx.moveTo(0, y);
+            ctx.lineTo(genislik, y);
+        }
+        ctx.stroke();
+
+        // Yıldızlar
+        ctx.fillStyle = '#888'; // Beyaz yerine gri yıldızlar
+        yildizlar.forEach(y => {
+            y.y += y.hiz + (oyunAktif ? aktifBolum * 2 : 0.5);
+            if(y.y > yukseklik) y.y = 0;
+            ctx.globalAlpha = y.alpha;
+            ctx.fillRect(y.x, y.y, y.boyut, y.boyut);
+        });
+        ctx.globalAlpha = 1;
+
+        // 2. Oyuncu Hareketi
+        if(oyuncu.canli) {
+            let targetX = oyuncu.x;
+            if(input.sol) targetX -= 20;
+            else if(input.sag) targetX += 20;
+            else targetX = oyuncu.hedefX;
+
+            oyuncu.x += (targetX - oyuncu.x) * 0.1;
+            if(oyuncu.x < 30) oyuncu.x = 30;
+            if(oyuncu.x > genislik - 30) oyuncu.x = genislik - 30;
+
+            let tilt = (targetX - oyuncu.x) * 0.03;
+            oyuncu.aci = Math.max(Math.min(tilt, 0.3), -0.3); // Daha az yatma
+        }
+
+        // 3. Nesne Mantığı
+        if(oyunAktif) {
+            frame++;
+            let zorluk = Math.max(20, 50 - (aktifBolum * 8)); // Biraz daha seyrek
+            if(frame % zorluk === 0) {
+                let tur = Math.random() > 0.7 ? 'altin' : 'alev';
+                nesneler.push({
+                    x: Math.random() * (genislik - 60) + 30,
+                    y: -100,
+                    tur: tur,
+                    hiz: 6 + Math.random() * 4 + (aktifBolum * 1.5),
+                    r: tur === 'altin' ? 30 : 28, // ALTIN BOYUTU ARTTI (18 -> 30)
+                    aci: 0,
+                    rotasyonHizi: (Math.random() - 0.5) * 0.1
+                });
+            }
+        }
+
+        for(let i = nesneler.length - 1; i >= 0; i--) {
+            let n = nesneler[i];
+            n.y += n.hiz;
+            n.aci += n.rotasyonHizi;
+
+            if(n.tur === 'alev') cizAlevTopu(n.x, n.y, n.r, n.aci);
+            else cizAltin(n.x, n.y, n.r, n.aci);
+
+            if(oyuncu.canli) {
+                let dx = oyuncu.x - n.x;
+                let dy = (oyuncu.y - 20) - n.y;
+                let dist = Math.sqrt(dx*dx + dy*dy);
+
+                if(dist < (oyuncu.genislik/2 + n.r - 5)) {
+                    if(n.tur === 'alev') {
+                        oyunBitti();
+                    } else {
+                        skor++;
+                        shake = 3;
+                        patlamaYap(n.x, n.y, '#ffd700', 10);
+                        yaziGoster(n.x, n.y, "+1", "#ffd700"); // +1 YAZISI
+                        hudGuncelle();
+                        if(skor >= hedef) bolumGecildi();
+                    }
+                    nesneler.splice(i, 1);
+                    continue;
+                }
+            }
+
+            if(n.y > yukseklik + 100) nesneler.splice(i, 1);
+        }
+
+        if(oyuncu.canli) cizOyuncu(oyuncu.x, oyuncu.y, oyuncu.aci);
+
+        // Partiküller
+        for(let i = partikuller.length - 1; i >= 0; i--) {
+            let p = partikuller[i];
+            p.x += p.vx;
+            p.y += p.vy;
+            p.omur -= 0.03;
+
+            if(p.omur <= 0) {
+                partikuller.splice(i, 1);
+                continue;
+            }
+            
+            ctx.globalAlpha = p.omur;
+            ctx.fillStyle = p.renk;
+            ctx.beginPath();
+            let radius = Math.max(0, p.boyut * p.omur);
+            ctx.arc(p.x, p.y, radius, 0, Math.PI*2);
+            ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+
+        // Uçan Yazılar
+        for(let i = ucanYazilar.length - 1; i >= 0; i--) {
+            let t = ucanYazilar[i];
+            t.y += t.vy;
+            t.life -= 0.02;
+            
+            if (t.life <= 0) {
+                ucanYazilar.splice(i, 1);
+                continue;
+            }
+
+            ctx.globalAlpha = t.life;
+            ctx.fillStyle = t.renk;
+            ctx.font = "bold 24px Orbitron";
+            ctx.textAlign = "center";
+            ctx.fillText(t.text, t.x, t.y);
+        }
+        ctx.globalAlpha = 1;
+
+        if(flash > 0) {
+            ctx.fillStyle = `rgba(255, 255, 255, ${flash/20})`; // Daha az flash
+            ctx.fillRect(-20, -20, genislik+40, yukseklik+40);
+            flash--;
+        }
+
+        ctx.restore();
+    }
+
+    // --- ÇİZİM FONKSİYONLARI ---
+
+    function cizOyuncu(x, y, aci) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(aci);
+
+        // Jetpack Ateşleri
+        let fireScale = Math.random() * 0.2 + 0.6;
+        ctx.fillStyle = '#00aaff';
+        ctx.shadowBlur = 5; // AZ PARLAK
+        ctx.shadowColor = '#00aaff';
+        
+        // Sol ve Sağ Motor
+        ctx.beginPath(); ctx.moveTo(-12, 10); ctx.lineTo(-12, 25*fireScale + 10); ctx.lineTo(-8, 10); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(12, 10); ctx.lineTo(12, 25*fireScale + 10); ctx.lineTo(8, 10); ctx.fill();
+        
+        ctx.shadowBlur = 0; 
+
+        // --- KARAKTER ÇİZİMİ ---
+        
+        // Jetpack (Sırt)
+        ctx.fillStyle = '#333';
+        ctx.fillRect(-16, -20, 6, 25); // Sol tüp
+        ctx.fillRect(10, -20, 6, 25);  // Sağ tüp
+        ctx.fillStyle = '#444';
+        ctx.fillRect(-14, -15, 28, 20); // Ana çanta
+
+        // Bacaklar (Hafif sallanma efekti)
+        let legSwing = Math.sin(frame * 0.2) * 2;
+        ctx.fillStyle = '#222'; // Pantolon
+        ctx.fillRect(-10, 10, 8, 20 + legSwing); // Sol
+        ctx.fillRect(2, 10, 8, 20 - legSwing);  // Sağ
+
+        // Gövde (Ceket)
+        ctx.fillStyle = '#5e666b'; // Gri Ceket
+        ctx.beginPath();
+        ctx.moveTo(-12, -20); ctx.lineTo(12, -20); // Omuzlar
+        ctx.lineTo(10, 10); ctx.lineTo(-10, 10); // Bel
+        ctx.fill();
+
+        // Kafa (Kask)
+        ctx.fillStyle = '#e0e0e0';
+        ctx.beginPath(); ctx.arc(0, -28, 12, 0, Math.PI*2); ctx.fill();
+        
+        // Kask Vizörü
+        ctx.fillStyle = '#00aaff';
+        ctx.fillRect(-8, -32, 16, 6);
+
+        ctx.restore();
+    }
+
+    function cizAlevTopu(x, y, r, aci) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(aci);
+
+        // Mat Alev Topu
+        ctx.shadowBlur = 10; // AZ PARLAK
+        ctx.shadowColor = '#cc4400';
+
+        let grad = ctx.createRadialGradient(0, 0, r*0.1, 0, 0, r);
+        grad.addColorStop(0, '#ffcc00');
+        grad.addColorStop(0.5, '#ff4400');
+        grad.addColorStop(1, '#550000'); // Dışı koyu
+        
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        // Meteor şekli
+        for(let i=0; i<7; i++) {
+            let angle = (i/7) * Math.PI * 2;
+            let radius = r * (0.8 + Math.random() * 0.2);
+            ctx.lineTo(Math.cos(angle)*radius, Math.sin(angle)*radius);
+        }
+        ctx.closePath();
+        ctx.fill();
+        
+        ctx.shadowBlur = 0;
+        ctx.restore();
+    }
+
+    function cizAltin(x, y, r, aci) {
+        ctx.save();
+        ctx.translate(x, y);
+        // DÖNME EFEKTİ İPTAL EDİLDİ (Sabit İniş)
+        // ctx.scale(Math.sin(aci * 1.5), 1); <--- Bu satır kaldırıldı
+
+        ctx.shadowBlur = 5; // AZ PARLAK
+        ctx.shadowColor = '#cca300';
+        
+        // Altın Çerçeve
+        ctx.strokeStyle = '#ffd700';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0,0, r-2, 0, Math.PI*2);
+        ctx.stroke();
+
+        // İç Dolgu
+        ctx.fillStyle = 'rgba(255, 215, 0, 0.5)';
+        ctx.fill();
+        
+        // $ Simgesi
+        ctx.fillStyle = '#fff';
+        ctx.font = "bold 24px Arial"; // Daha büyük yazı
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("$", 0, 2);
+
+        ctx.shadowBlur = 0;
+        ctx.restore();
+    }
+
+    // Başlat
+    uiGoster('menu-screen');
+    loop();
+
+</script>
+</body>
+</html>
